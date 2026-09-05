@@ -118,6 +118,73 @@ class DeepInfraClient(LLMClient):
         return ChatResponse(content=msg.content, tool_calls=tool_calls, usage=usage)
 
 
+class OpenAICompatibleClient(LLMClient):
+    """Generic OpenAI-compatible client for local / self-hosted servers.
+
+    Points the OpenAI SDK at any ``/v1/chat/completions`` endpoint — e.g. a local
+    vLLM, Ollama (OpenAI-compat), llama.cpp server, or LM Studio instance — so the
+    agent can drive a locally-served model instead of a cloud provider.
+
+    Pass the server's base URL (e.g. ``http://localhost:8000/v1``) and any API key
+    the server expects (most local servers accept a dummy non-empty string).
+    """
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        base_url: str,
+    ):
+        super().__init__(model)
+        if not base_url:
+            raise ValueError("OpenAICompatibleClient requires a non-empty base_url")
+        self._client = OpenAI(api_key=api_key, base_url=base_url)
+
+    def chat_completion(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        tool_choice: str = "auto",
+    ) -> ChatResponse:
+        kwargs = dict(model=self.model, messages=messages)
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = tool_choice
+        # Local inference is the flakiest hop — retry connection/timeout blips so a
+        # single dropped socket doesn't abort a whole multi-step agent run.
+        import openai as _openai
+        last_err = None
+        for _attempt in range(5):
+            try:
+                response = self._client.chat.completions.create(**kwargs)
+                break
+            except (_openai.APIConnectionError, _openai.APITimeoutError) as e:
+                last_err = e
+                time.sleep(5 * (_attempt + 1))
+            except _openai.InternalServerError as e:
+                last_err = e
+                time.sleep(5 * (_attempt + 1))
+        else:
+            raise last_err
+        msg = response.choices[0].message
+
+        tool_calls = []
+        if msg.tool_calls:
+            for tc in msg.tool_calls:
+                tool_calls.append(ToolCall(
+                    id=tc.id,
+                    name=tc.function.name,
+                    arguments=tc.function.arguments,
+                ))
+
+        usage = TokenUsage()
+        if response.usage:
+            usage.input_tokens = response.usage.prompt_tokens or 0
+            usage.output_tokens = response.usage.completion_tokens or 0
+
+        return ChatResponse(content=msg.content, tool_calls=tool_calls, usage=usage)
+
+
 class OpenRouterClient(LLMClient):
     """OpenAI-compatible client for OpenRouter."""
 

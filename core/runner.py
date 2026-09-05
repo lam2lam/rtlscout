@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from core.agent import AgentResult
 from core.benchmarks import Benchmark, RootsLike, load_benchmarks, normalize_roots
 from core.cost import CostMetric
-from core.llm_client import AnthropicClient, DeepInfraClient, OpenRouterClient, LLMClient
+from core.llm_client import AnthropicClient, DeepInfraClient, OpenRouterClient, OpenAICompatibleClient, LLMClient
 
 # Load .env for API keys
 _ENV_PATHS = [
@@ -99,7 +99,7 @@ def _write_chat_log(result: "AgentResult", path: Path) -> None:
     path.write_text("\n".join(lines))
 
 
-KNOWN_PROVIDERS = {"deepinfra", "anthropic", "openrouter", "fake"}
+KNOWN_PROVIDERS = {"deepinfra", "anthropic", "openrouter", "local", "fake"}
 
 
 def parse_model_spec(spec: str) -> tuple:
@@ -141,11 +141,22 @@ def build_client(
         if not key:
             raise ValueError("ANTHROPIC_API_KEY not set")
         return AnthropicClient(model=model, api_key=key)
+    elif provider == "local":
+        # Local / self-hosted OpenAI-compatible server (vLLM, Ollama, llama.cpp,
+        # LM Studio, ...). base_url is required; the key is usually a dummy.
+        base_url = os.environ.get("LOCAL_BASE_URL")
+        if not base_url:
+            raise ValueError(
+                "LOCAL_BASE_URL not set (e.g. http://localhost:8000/v1 for vLLM, "
+                "http://localhost:11434/v1 for Ollama, http://localhost:1234/v1 for LM Studio)"
+            )
+        key = api_key or os.environ.get("LOCAL_API_KEY", "not-needed")
+        return OpenAICompatibleClient(model=model, api_key=key, base_url=base_url)
     elif provider == "fake":
         from core.fake_provider import build_fake_client
         return build_fake_client(model)
     else:
-        raise ValueError(f"Unknown provider: {provider}. Use 'deepinfra', 'openrouter', 'anthropic', or 'fake'.")
+        raise ValueError(f"Unknown provider: {provider}. Use 'deepinfra', 'openrouter', 'anthropic', 'local', or 'fake'.")
 
 
 def provision_workspace(
