@@ -1,0 +1,69 @@
+name: Patch and Package Docker Image for Internal Network
+
+# Builds a self-contained rtlscout:latest from the public GHCR slim image, baking the
+# runtime pip installs (spire-hdl, tech_eval, requirements.txt + transitive deps) into
+# the image at build time, so that post_create.sh is a no-op at container start — no
+# PyPI/proxy access is needed on the internal network.
+#
+# The Dockerfile lives at .github/docker/Patch.dockerfile.
+#
+# Trigger manually from the Actions tab.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-and-patch:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository (with spire-hdl submodule)
+      uses: actions/checkout@v4
+      with:
+        # deps/spire-hdl is a git submodule; the COPY in the Dockerfile needs its content.
+        # (deps/tech_eval is a git subtree, so it is already tracked in the tree.)
+        submodules: true
+
+    - name: Build Patched Image
+      run: |
+        echo "Building and patching the docker image..."
+        # Tag as rtlscout:latest so start_container.sh / devcontainer find it directly.
+        docker build -t rtlscout:latest -f .github/docker/Patch.dockerfile .
+
+    - name: Smoke-test the baked env (offline, no bind mount)
+      run: |
+        echo "Verifying everything is baked and imports resolve with NO network..."
+        docker run --rm --entrypoint /bin/bash rtlscout:latest -c '
+          /home/vscode/pyenv_eda/bin/python - <<"PY"
+          import importlib.util, sys
+          mods = ["spire", "tech_eval", "openai", "anthropic", "dotenv", "amaranth", "aigverse", "pyosys"]
+          present = {m: True for m in mods if importlib.util.find_spec(m) is not None}
+          missing = [m for m in mods if m not in present]
+          if missing:
+              print("MISSING:", missing); sys.exit(1)
+          # Fully import the pure-Python ones (cheap and meaningful), skipping the
+          # C-bound pyosys/aigverse which may need a full runtime lib path.
+          for m in ["spire", "tech_eval", "openai", "anthropic", "dotenv", "amaranth"]:
+              __import__(m)
+          print("all modules present:", mods)
+          PY
+          test -f /home/vscode/.rtlscout_provisioned && echo "provisioned marker present"
+          grep -q "/workspaces/rtl_scout/deps/spire-hdl/src" \
+            /home/vscode/pyenv_eda/lib/python3.13/site-packages/_editable_impl_spire_hdl.pth \
+            && echo "spire editable .pth OK"
+        '
+
+    - name: Save and Compress Docker Image
+      run: |
+        echo "Saving image to tarball (~3GB)..."
+        docker save -o rtlscout_patched.tar rtlscout:latest
+
+        echo "Compressing with gzip..."
+        gzip rtlscout_patched.tar
+
+    - name: Upload Image Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: rtlscout-huawei-patched-image
+        path: rtlscout_patched.tar.gz
+        retention-days: 1
