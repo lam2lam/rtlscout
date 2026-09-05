@@ -22,7 +22,7 @@ FROM ghcr.io/huawei-csl/rtlscout:slim
 
 # ---------------- internal-network patch layers (unchanged from the original) ----------------
 USER root
-RUN apt update && apt install python3-pip git vim -y
+RUN apt update && apt install python3-pip git vim tmux -y
 
 # 1. Point Ubuntu APT sources at the Huawei internal mirror (Ubuntu 24.04+ and older).
 RUN if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
