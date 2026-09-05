@@ -5,9 +5,13 @@ yosys -V || true
 
 source /home/vscode/pyenv_eda/bin/activate
 
-uv pip install -e deps/spire-hdl
-uv pip install -e deps/tech_eval
-uv pip install -r requirements.txt
+if [ -f /home/vscode/.rtlscout_provisioned ]; then
+    echo "Image already provisioned at build time — skipping runtime installs."
+else
+    uv pip install -e deps/spire-hdl
+    uv pip install -e deps/tech_eval
+    uv pip install -r requirements.txt
+fi
 
 # flowy is not part of the public release. If a local deps/flowy is present (e.g. you added
 # it yourself), install it; otherwise continue without it. The agent's flowy code paths stay
