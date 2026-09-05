@@ -33,25 +33,32 @@ jobs:
     - name: Smoke-test the baked env (offline, no bind mount)
       run: |
         echo "Verifying everything is baked and imports resolve with NO network..."
-        docker run --rm --entrypoint /bin/bash rtlscout:latest -c '
-          /home/vscode/pyenv_eda/bin/python - <<"PY"
-          import importlib.util, sys
-          mods = ["spire", "tech_eval", "openai", "anthropic", "dotenv", "amaranth", "aigverse", "pyosys"]
-          present = {m: True for m in mods if importlib.util.find_spec(m) is not None}
-          missing = [m for m in mods if m not in present]
-          if missing:
-              print("MISSING:", missing); sys.exit(1)
-          # Fully import the pure-Python ones (cheap and meaningful), skipping the
-          # C-bound pyosys/aigverse which may need a full runtime lib path.
-          for m in ["spire", "tech_eval", "openai", "anthropic", "dotenv", "amaranth"]:
-              __import__(m)
-          print("all modules present:", mods)
-          PY
-          test -f /home/vscode/.rtlscout_provisioned && echo "provisioned marker present"
-          grep -q "/workspaces/rtl_scout/deps/spire-hdl/src" \
-            /home/vscode/pyenv_eda/lib/python3.13/site-packages/_editable_impl_spire_hdl.pth \
-            && echo "spire editable .pth OK"
+        # The whole smoke test is delivered to the container on stdin as a single
+        # bash script (docker run -i ... -s <<'SCRIPT'). We deliberately avoid
+        # nesting a here-doc inside -c '...': the inner PY terminator could never
+        # sit at column 0, which previously caused "here-document delimited by
+        # end-of-file" and an IndentationError. The Python check is inline via -c.
+        # NOTE: YAML strips the block's common indentation, so SCRIPT terminates at
+        # column 0 here. Keep it at the same indent as the lines above it.
+        docker run --rm -i --entrypoint /bin/bash rtlscout:latest -s <<'SCRIPT'
+        /home/vscode/pyenv_eda/bin/python -c '
+        import importlib.util, sys
+        mods = ["spire", "tech_eval", "openai", "anthropic", "dotenv", "amaranth", "aigverse", "pyosys"]
+        present = {m: True for m in mods if importlib.util.find_spec(m) is not None}
+        missing = [m for m in mods if m not in present]
+        if missing:
+            print("MISSING:", missing); sys.exit(1)
+        # Fully import the pure-Python ones (cheap and meaningful), skipping the
+        # C-bound pyosys/aigverse which may need a full runtime lib path.
+        for m in ["spire", "tech_eval", "openai", "anthropic", "dotenv", "amaranth"]:
+            __import__(m)
+        print("all modules present:", mods)
         '
+        test -f /home/vscode/.rtlscout_provisioned && echo "provisioned marker present"
+        grep -q "/workspaces/rtl_scout/deps/spire-hdl/src" \
+          /home/vscode/pyenv_eda/lib/python3.13/site-packages/_editable_impl_spire_hdl.pth \
+          && echo "spire editable .pth OK"
+        SCRIPT
 
     - name: Save and Compress Docker Image
       run: |
